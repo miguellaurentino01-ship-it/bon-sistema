@@ -32,6 +32,11 @@ function inicia(DADOS, abreDb) {
   const pl = (q, um, varios) => q + ' ' + (q === 1 ? um : varios);
   const junta = l => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]);
   const guarda = { le(k) { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }, poe(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)) } catch {} } };
+  // Reservas para um núcleo anterior a 28/12
+  const faltaLinhas = id => n.faltaLinhas?.(id) || [], marcadaNao = id => n.marcaDe(id)?.tipo === 'nao-se-aplica', dispensada = id => (n.dispensada ? !!n.dispensada(id) : marcadaNao(id));
+  // Dispensada pela resposta de outra pergunta, sem ninguém marcar
+  const porResposta = id => dispensada(id) && !marcadaNao(id), motivo = id => { const o = n.pergunta(n.pergunta(id).dp?.de); return 'Não se aplica' + (o ? ', pela resposta em “' + o.t + '”' : '') };
+  const mensagens = conta => (n.partesMensagem ? Array.from({ length: n.partesMensagem(conta) }, (_, i) => n.mensagem(conta, i + 1)) : [n.mensagem(conta)]).filter(Boolean);
   const visita = () => n.estado().tipo === 'visitante';
   const CONTAS = DADOS.filter(c => !c.logins), GERAL = CONTAS[0], LG = DADOS.find(c => c.logins), curto = c => c.n.split(' ')[0];
   const mouse = () => matchMedia('(pointer:fine)').matches, calmo = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -82,16 +87,18 @@ function inicia(DADOS, abreDb) {
   }
   function cOpcoes(q, g, aoEscolher) {
     const v0 = () => ({ op: [], txt: '', ...n.valor(q.id) }), sobra = v0().op.filter(o => !q.o.includes(o));
-    const marca = o => { const v = v0(), tem = v.op.includes(o); v.op = q.u ? (tem ? [] : [o]) : tem ? v.op.filter(x => x !== o) : [...v.op, o]; const nova = !n.respondida(q.id); n.responde(q.id, v); if (q.u && !tem) aoEscolher(nova && !v.txt && det.classList.contains('hid')) };
+    const marca = o => { const v = v0(), tem = v.op.includes(o); v.op = q.u ? (tem ? [] : [o]) : tem ? v.op.filter(x => x !== o) : [...v.op, o]; const nova = !n.respondida(q.id); n.responde(q.id, v); if (q.u && !tem && pede()) { pinta(); return t.focus() } if (q.u && !tem) aoEscolher(nova && !v.txt && det.classList.contains('hid')) };
     const todas = [...q.o, ...sobra], bs = todas.map((o, i) => opcao(o, () => marca(o), g && i < 10 && String((i + 1) % 10)));
-    const t = el('input', { type: 'text', id: 'c-' + q.id, autocomplete: 'off', placeholder: 'Detalhe ou outra resposta', 'aria-label': 'Detalhe: ' + q.t }), det = el('div', { className: 'det hid' }, t);
+    const pede = () => !!q.dt && v0().op.some(o => !/^não( faz)?$/i.test(o)), t = el('input', { type: 'text', id: 'c-' + q.id, autocomplete: 'off' }), det = el('div', { className: 'det hid' }, t);
     const mais = bot('opc mais', 'Outra ou detalhe', () => { det.classList.remove('hid'); mais.classList.add('hid'); t.focus() });
     t.oninput = () => n.responde(q.id, { ...v0(), txt: t.value });
-    t.onblur = () => { if (!t.value) setTimeout(() => { if (document.activeElement !== t) { det.classList.add('hid'); mais.classList.remove('hid') } }, 200) };
-    return {
-      no: el('div', {}, el('div', { className: 'op', role: 'group', 'aria-label': q.t }, bs, mais), det), opcoes: bs, foca: () => bs[0].focus(),
-      pinta(f) { const v = v0(); bs.forEach((b, i) => b.setAttribute('aria-pressed', v.op.includes(todas[i]))); poe(t, v.txt, f); if (v.txt || document.activeElement === t) { det.classList.remove('hid'); mais.classList.add('hid') } else if (f) { det.classList.add('hid'); mais.classList.remove('hid') } },
-    };
+    t.onblur = () => { if (!t.value) setTimeout(() => { if (document.activeElement !== t && !t.value && !pede()) { det.classList.add('hid'); mais.classList.remove('hid') } }, 200) };
+    function pinta(f) {
+      const v = v0(), p = pede(), ajuda = p ? q.dt : 'Detalhe ou outra resposta'; bs.forEach((b, i) => b.setAttribute('aria-pressed', v.op.includes(todas[i]))); poe(t, v.txt, f);
+      if (t.placeholder !== ajuda) { t.placeholder = ajuda; t.setAttribute('aria-label', (p ? q.dt : 'Detalhe') + ': ' + q.t) }
+      if (v.txt || p || document.activeElement === t) { det.classList.remove('hid'); mais.classList.add('hid') } else if (f || q.dt) { det.classList.add('hid'); mais.classList.remove('hid') }
+    }
+    return { no: el('div', {}, el('div', { className: 'op', role: 'group', 'aria-label': q.t }, bs, mais), det), opcoes: bs, foca: () => bs[0].focus(), pinta };
   }
   function cConfere(q, g, aoEscolher) {
     let mudou = false; const v0 = () => ({ encontramos: q.e, certo: false, correcao: '', ...n.valor(q.id) });
@@ -106,15 +113,20 @@ function inicia(DADOS, abreDb) {
   function cTabela(q, g) {
     const fixo = q.r.some(Boolean), ini = fixo ? 1 : 0, cols = q.c.slice(ini), le = () => Array.from(n.valor(q.id) || [], l => ({ ...l }));
     const grava = v => { for (let i = 0; i < v.length; i++) { v[i] = { ...v[i] }; if (fixo) v[i]._ = q.r[i] } n.responde(q.id, v) };
-    const muda = (i, c, x) => { const v = le(); while (v.length <= i) v.push({}); v[i][c] = x; grava(v) };
+    const muda = (i, c, x) => { espera = false; const v = le(); while (v.length <= i) v.push({}); v[i][c] = x; grava(v) };
     const nome = i => q.r[i] || (le()[i] || {})[q.c[0]] || 'Item ' + (i + 1);
-    let linhas = Math.max(q.r.length, le().length);
+    let linhas = Math.max(q.r.length, le().length), espera = false;
     // Uma célula: lista fechada curta vira botões, longa vira seletor, o resto é texto
     function celula(i, c, botoes) {
       const co = q.co[q.c.indexOf(c)], rot = nome(i) + ', ' + c, val = () => (le()[i] || {})[c] || '';
       if (co?.fixo && botoes && co.o.length <= 7) {
         const bs = co.o.map(o => opcao(o, () => muda(i, c, val() === o ? '' : o)));
         return { no: el('div', { className: 'op', role: 'group', 'aria-label': rot }, bs), foca: () => bs[0].focus(), pinta: () => bs.forEach((b, k) => b.setAttribute('aria-pressed', val() === co.o[k])) };
+      }
+      // Sugestões à vista: o botão preenche, o campo aceita qualquer outra resposta. O valor é um texto só
+      if (co && !co.fixo && botoes && co.o.length <= 7) {
+        const a = el('input', { type: 'text', autocomplete: 'off', placeholder: c === 'Até que dia' ? 'Outra data' : 'Outra', 'aria-label': rot + (c === 'Até que dia' ? ', outra data' : ', outra resposta') }), bs = co.o.map(o => opcao(o, () => { a.value = ''; muda(i, c, val() === o ? '' : o) })); a.oninput = () => muda(i, c, a.value);
+        return { no: el('div', { className: 'sugere' }, el('div', { className: 'op', role: 'group', 'aria-label': rot }, bs), a), foca: () => bs[0].focus(), larga: true, pinta: f => { const v = val(); bs.forEach((b, k) => b.setAttribute('aria-pressed', v === co.o[k])); poe(a, co.o.includes(v) ? '' : v, f) } };
       }
       if (co?.fixo) {
         const s = seletor([['', botoes ? 'Escolher' : ''], ...co.o], rot); s.onchange = () => muda(i, c, s.value);
@@ -123,6 +135,7 @@ function inicia(DADOS, abreDb) {
       const a = co ? el('input', { type: 'text', autocomplete: 'off', 'aria-label': rot, list: sugestoes(co.o) }) : el('textarea', { rows: 1, 'aria-label': rot });
       a.oninput = () => muda(i, c, a.value); return { no: a, foca: () => a.focus(), pinta: f => poe(a, val(), f) };
     }
+    const falta = fixo && el('p', { className: 'falta', role: 'status' }), pintaFalta = () => { if (!falta) return; const l = faltaLinhas(q.id), t = l.length ? 'Falta preencher: ' + junta(l) : ''; if (falta.textContent !== t) falta.textContent = t };
     const dias = q.r[0] === 'Segunda';
     const repete = i => { const v = le(), m = v[i]; if (vazia(m)) return avisa('Preencha ' + nome(i) + ' primeiro.'); grava(q.r.map((_, k) => (vazia(v[k]) ? { ...m } : v[k]))); avisa('Dias em branco preenchidos', 'Desfazer', desfaz) };
 
@@ -133,27 +146,29 @@ function inicia(DADOS, abreDb) {
       const larg = q.c.map((_, j) => { const e = el('col'); e.style.width = q.w[j] + '%'; return e });
       return {
         no: el('div', {}, el('div', { className: 'rol' }, el('table', {}, el('colgroup', {}, larg), el('thead', {}, el('tr', {}, q.c.map(c => el('th', { scope: 'col' }, c)))), corpo)),
-          !fixo ? bot('lk', 'Adicionar linha', () => { sobe(linhas++); cels[cels.length - cols.length].foca() }) : dias && bot('lk', 'Repetir o primeiro dia preenchido nos dias em branco', () => repete(Math.max(0, le().findIndex(l => !vazia(l)))))),
-        foca: () => cels[0].foca(), pinta: f => { const t = le().length; while (!fixo && linhas < t) sobe(linhas++); cels.forEach(x => x.pinta(f)) },
+          !fixo ? bot('lk', 'Adicionar linha', () => { sobe(linhas++); cels[cels.length - cols.length].foca() }) : dias && bot('lk', 'Repetir o primeiro dia preenchido nos dias em branco', () => repete(Math.max(0, le().findIndex(l => !vazia(l))))), falta),
+        foca: () => cels[0].foca(), pinta: f => { const t = le().length; while (!fixo && linhas < t) sobe(linhas++); cels.forEach(x => x.pinta(f)); pintaFalta() },
       };
     }
     // Celular e reunião: uma linha por vez
-    let i = Math.max(0, fixo ? q.r.findIndex((_, k) => vazia(le()[k])) : 0), cels = [];
+    const primeira = () => { const v = le(); return Math.max(0, Array.from({ length: linhas }, (_, k) => vazia(v[k])).indexOf(true)) };
+    // Página recém-aberta: as respostas chegam depois da tabela, e só aí se sabe qual é a primeira linha vazia
+    let i = primeira(), cels = []; espera = n.estado().tipo === 'abrindo';
     const passos = el('div', { className: 'passos', role: 'group', 'aria-label': 'Linhas de ' + q.t }), campos = el('div', { className: 'celulas' }), pe = el('div', { className: 'pe' });
     const pintaPassos = () => { const v = le(); [...passos.children].forEach((b, k) => { if (k >= linhas) return; b.classList.toggle('tem', !vazia(v[k])); b.setAttribute('aria-pressed', k === i); b.firstChild.textContent = nome(k) }) };
     function abre(k, foco) {
-      i = k; cels = cols.map(c => celula(i, c, true));
-      campos.replaceChildren(...cols.map((c, j) => el('div', { className: (cols.length % 2 && j === cols.length - 1) || cols.length < 3 ? 'l' : '' }, el('span', { 'aria-hidden': 'true' }, c.replace(' (sim ou não)', '')), cels[j].no)));
+      if (k !== i) espera = false; i = k; cels = cols.map(c => celula(i, c, true));
+      campos.replaceChildren(...cols.map((c, j) => el('div', { className: cels[j].larga || (cols.length % 2 && j === cols.length - 1) || cols.length < 3 ? 'l' : '' }, el('span', { 'aria-hidden': 'true' }, c.replace(' (sim ou não)', '')), cels[j].no)));
       passos.replaceChildren(...Array.from({ length: linhas }, (_, x) => bot('', el('span'), () => abre(x, mouse()))), ...(fixo ? [] : [bot('', '+ Outro', () => abre(linhas++, true))]));
       pe.replaceChildren(...[i + 1 < linhas && bot('lk', ['Ir para ' + nome(i + 1), ic('vai')], () => abre(i + 1, mouse())), dias && bot('lk', 'Repetir ' + nome(i) + ' nos dias em branco', () => repete(i))].filter(Boolean));
       pinta(); passos.children[i]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); if (foco) cels[0].foca();
     }
-    const pinta = f => { const t = le().length; if (!fixo && linhas < t) { linhas = t; return abre(i) } cels.forEach(x => x.pinta(f)); pintaPassos() };
+    const pinta = f => { const t = le().length; if (!fixo && linhas < t) { linhas = t; return abre(i) } if (espera && le().length) { espera = false; const k = primeira(); if (k !== i) return abre(k, campos.contains(document.activeElement)) } cels.forEach(x => x.pinta(f)); pintaPassos(); pintaFalta() };
     abre(i);
     return {
-      no: el('div', {}, passos, campos, pe), pinta, foca: () => cels[0].foca(),
+      no: el('div', {}, passos, campos, pe, falta), pinta, foca: () => cels[0].foca(),
       // Enter: próximo campo, depois próxima linha; false quando acabou
-      avanca() { const j = cels.findIndex(x => x.no.contains(document.activeElement)); if (j < 0) return false; if (j + 1 < cels.length) { cels[j + 1].foca(); return true } if (i + 1 < linhas) { abre(i + 1, true); return true } return false },
+      avanca() { const j = cels.findIndex(x => x.no.contains(document.activeElement)); if (j < 0) { const a = document.activeElement; if (a && a !== document.body && a.tagName !== 'H2') return false; cels[0].foca(); return true } if (j + 1 < cels.length) { cels[j + 1].foca(); return true } if (i + 1 < linhas) { abre(i + 1, true); return true } return false },
     };
   }
 
@@ -189,21 +204,23 @@ function inicia(DADOS, abreDb) {
       n.proprio(id) != null && bot('lk', 'Limpar resposta', () => { fecha(); soAqui.delete(id); const antes = n.proprio(id); n.limpa(id); avisa('Resposta apagada', 'Desfazer', () => n.responde(id, antes)) })].filter(Boolean));
     let modo = '', c = null;
     function pinta(f) {
-      const m = n.marcaDe(id), h = n.herdado(id), foco = corpo.contains(document.activeElement), novo = m?.tipo === 'nao-se-aplica' ? 'nsa' : h && !soAqui.has(id) && !(foco && modo === 'campo') ? 'geral' : 'campo';
+      const m = n.marcaDe(id), h = n.herdado(id), foco = corpo.contains(document.activeElement), novo = marcadaNao(id) ? 'nsa' : porResposta(id) && !(foco && modo === 'campo') ? 'dp' : h && !soAqui.has(id) && !(foco && modo === 'campo') ? 'geral' : 'campo';
       if (novo !== modo) {
         modo = novo; c = null;
         if (modo === 'nsa') corpo.replaceChildren(el('div', { className: 'veio' }, el('p', {}, 'Não se aplica'), bot('lk', 'Voltar a perguntar', () => { n.marca(id, null); foca(id) })));
+        else if (modo === 'dp') corpo.replaceChildren(el('div', { className: 'veio' }, el('p', {}, motivo(id))));
         else if (modo === 'geral') corpo.replaceChildren(el('div', { className: 'veio' }, el('div', {}, el('small', {}, 'Veio do Geral'), el('p')), bot('lk', 'Mudar só aqui', () => { soAqui.add(id); pinta(); c.foca() })));
         else { c = controle(q, false); corpo.replaceChildren(c.no) }
       }
+      mais.classList.toggle('hid', modo === 'dp'); if (modo === 'dp') fecha();
       if (modo === 'geral') corpo.querySelector('p').textContent = n.texto(id);
       c?.pinta(f);
       const l = [];
-      if (modo === 'campo' && q.h && n.respondida(q.h.de) && !(q.h.c && !h && n.proprio(id) == null)) {
+      if (modo === 'campo' && q.h && n.valor(q.h.de) != null && (h || n.proprio(id) != null)) {
         const vazioAqui = n.proprio(id) == null;
         l.push(el('p', { className: 'dif' }, vazioAqui ? 'Enquanto você não mudar, vale a resposta do Geral.' : 'Diferente do Geral, só nesta conta.', bot('lk', vazioAqui ? 'Manter o Geral' : 'Voltar ao Geral', () => { soAqui.delete(id); const antes = n.proprio(id), tinha = n.limpa(id); document.activeElement?.blur(); pinta(true); if (tinha) avisa('Voltou para a resposta do Geral', 'Desfazer', () => n.responde(id, antes)) })));
       }
-      if (m?.tipo === 'cobrar' && !n.respondida(id)) l.push(el('p', { className: 'marcada' + (m.ate && m.ate < dia() ? ' tarde' : '') }, textoCobrar(m), bot('lk', 'Tirar cobrança', () => n.marca(id, null))));
+      if (m?.tipo === 'cobrar' && modo !== 'dp' && !n.respondida(id)) l.push(el('p', { className: 'marcada' + (m.ate && m.ate < dia() ? ' tarde' : '') }, textoCobrar(m), bot('lk', 'Tirar cobrança', () => n.marca(id, null))));
       const chaveExtra = l.map(x => x.textContent).join(); if (extra.dataset.k !== chaveExtra) { extra.dataset.k = chaveExtra; extra.replaceChildren(...l) }
       if (!acoes.classList.contains('hid') && !acoes.contains(document.activeElement)) pintaAcoes();
     }
@@ -263,13 +280,15 @@ function inicia(DADOS, abreDb) {
   }
 
   // ---------- início ----------
-  const pref = { conta: '', pri: true };
+  const pref = { conta: '', pri: true, livre: true }; // livre: ninguém escolheu a conta ainda
+  // Reunião rápida: as perguntas com rp, na ordem de rp. As demais prioridades do Geral ficam para depois
+  const rapidas = () => n.fila({ conta: GERAL.id }).map(id => n.pergunta(id)).filter(q => q.rp).sort((a, b) => a.rp - b.rp).map(q => q.id);
   function preparo(textoBotao = 'Começar reunião') {
     const caixa = el('div'), sw = bot('liga', [el('b'), 'Só prioridades'], () => { pref.pri = !pref.pri; pinta() }, { role: 'switch' });
-    const contas = [['', 'Todas as contas'], ...CONTAS.map(c => [c.id, curto(c)])].map(([id, t]) => { const b = bot('', [logo(n.conta(id)), el('span', {}, t)], () => { pref.conta = id; pinta() }); b.v = id; return b });
-    const vamos = ligar(textoBotao, () => comeca()), quantas = el('span', { role: 'status' });
-    const pinta = () => { const f = n.fila({ conta: pref.conta || undefined, prioridades: pref.pri }); contas.forEach(b => b.setAttribute('aria-pressed', b.v === pref.conta)); sw.setAttribute('aria-checked', pref.pri); vamos.disabled = !f.length; quantas.textContent = f.length ? pl(f.length, 'pergunta', 'perguntas') + (pref.pri ? ', só o essencial' : ', do começo ao fim') : pref.pri ? 'Prioridades completas aqui. Desligue "Só prioridades" para ver o resto.' : 'Nada em branco aqui.' };
-    caixa.append(el('div', { className: 'preparo' }, el('div', { className: 'escolhe', role: 'group', 'aria-label': 'Quais contas' }, contas), sw), el('div', { className: 'vamos' }, vamos, quantas)); pinta(); caixa.pinta = pinta; return caixa;
+    const contas = [['', 'Todas as contas'], ...CONTAS.map(c => [c.id, curto(c)])].map(([id, t]) => { const b = bot('', [logo(n.conta(id)), el('span', {}, t)], () => { pref.conta = id; pref.livre = false; pinta() }); b.v = id; return b });
+    const vamos = ligar(textoBotao, () => comeca()), quantas = el('span', { role: 'status' }), rapida = bot('bt b2', '', () => comeca(rapidas(), true)), curta = el('div', { className: 'rapida' }, rapida, el('span', {}, 'Só o essencial para assumir as contas.'));
+    const pinta = () => { if (pref.livre) pref.conta = n.fila({ conta: GERAL.id, prioridades: true }).length ? GERAL.id : ''; const f = n.fila({ conta: pref.conta || undefined, prioridades: pref.pri }), r = rapidas().length; curta.classList.toggle('hid', !r || pref.conta !== GERAL.id); rapida.textContent = 'Reunião rápida, ' + pl(r, 'pergunta', 'perguntas'); contas.forEach(b => b.setAttribute('aria-pressed', b.v === pref.conta)); sw.setAttribute('aria-checked', pref.pri); vamos.disabled = !f.length; quantas.textContent = f.length && pref.pri && pref.conta === GERAL.id ? pl(f.length, 'pergunta', 'perguntas') + ' para o dono. O resto vai para cada gerente.' : f.length ? pl(f.length, 'pergunta', 'perguntas') + (pref.pri ? ', só o essencial' : ', do começo ao fim') : pref.pri ? 'Prioridades completas aqui. Desligue "Só prioridades" para ver o resto.' : 'Nada em branco aqui.' };
+    caixa.append(el('div', { className: 'preparo' }, el('div', { className: 'escolhe', role: 'group', 'aria-label': 'Quais contas' }, contas), sw), el('div', { className: 'vamos' }, vamos, quantas), curta); pinta(); caixa.pinta = pinta; return caixa;
   }
   function ligar(texto, f) {
     const b = bot('ligar', [...[1, 2, 3, 4].map(() => el('i')), el('span', {}, texto)], () => { if (b.classList.contains('foi')) return; if (calmo()) return f(); b.style.setProperty('--vai', b.offsetWidth - b.offsetHeight - 26 + 'px'); b.classList.add('foi'); setTimeout(f, 300) }); return b;
@@ -301,7 +320,7 @@ function inicia(DADOS, abreDb) {
     const med = chave(), num = el('span'), partes = [], tabs = [['perguntas', 'Perguntas'], ['resumo', 'Resumo'], ['ideias', 'Ideias']];
     const cab = el('header', { className: 'cab' }, el('div', { className: 'nome' }, logo(c, ''), el('div', {}, el('h2', {}, c.n), el('p', { className: 'sub' }, c.d))), !visita() && el('div', { className: 'quanto' }, med, num));
     const trocas = el('nav', { className: 'trocas', 'aria-label': 'Contas' }, CONTAS.map(x => bot('', curto(x), () => vai(x.id, { a: aba }), { 'aria-current': x.id === c.id ? 'page' : null })));
-    const abas = el('div', { className: 'abas' }, el('div', { className: 'guias', role: 'tablist', 'aria-label': 'Partes da conta' }, tabs.map(([k, t]) => bot('', t, () => { vai(c.id, { a: k }); document.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true }) }, { role: 'tab', 'aria-selected': k === aba }))), n.fila({ conta: c.id }).length ? bot('lk', [ic('reuniao'), 'Perguntar'], () => { pref.conta = c.id; pref.pri = n.fila({ conta: c.id, prioridades: true }).length > 0; comeca() }, { 'aria-label': 'Perguntar em modo reunião' }) : null);
+    const abas = el('div', { className: 'abas' }, el('div', { className: 'guias', role: 'tablist', 'aria-label': 'Partes da conta' }, tabs.map(([k, t]) => bot('', t, () => { vai(c.id, { a: k }); document.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true }) }, { role: 'tab', 'aria-selected': k === aba }))), n.fila({ conta: c.id }).length ? bot('lk', [ic('reuniao'), 'Perguntar'], () => { pref.conta = c.id; pref.livre = false; pref.pri = n.fila({ conta: c.id, prioridades: true }).length > 0; comeca() }, { 'aria-label': 'Perguntar em modo reunião' }) : null);
     aoMudar.pronto = () => { document.querySelector('.trocas [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) };
     const nums = () => { const p = n.progresso(c.id); med.poe(p); num.textContent = p.feitas === p.total ? 'Tudo respondido' : p.feitas + ' de ' + p.total + ' respondidas'; partes.forEach(f => f()) };
     aoMudar.numeros = nums;
@@ -312,7 +331,7 @@ function inicia(DADOS, abreDb) {
     // Seções montadas só quando abrem: a conta aparece na hora mesmo com 80 perguntas
     const ab = (abertas[c.id] = abertas[c.id] || new Set([Math.max(0, c.s.findIndex((_, i) => { const p = n.progresso(c.id, { secao: i }); return p.feitas < p.total }))]));
     if (alvo) { filtro = 'tudo'; ab.add(c.s.findIndex(s => s.i.some(q => q.id === alvo))) }
-    const passa = q => (filtro === 'pri' ? !!q.p : filtro === 'vazio' ? !n.respondida(q.id) && n.marcaDe(q.id)?.tipo !== 'nao-se-aplica' : true);
+    const passa = q => (filtro === 'pri' ? !!q.p : filtro === 'vazio' ? !n.respondida(q.id) && !dispensada(q.id) : true);
     const lista = el('div'), indice = el('nav', { className: 'indice', 'aria-label': 'Seções' }), nada = el('p', { className: 'nada hid', role: 'status' });
     const salto = seletor([['', 'Ir para'], ...c.s.map((s, i) => [String(i), s.t])], 'Ir para a seção'); salto.onchange = () => { if (salto.value) pula(+salto.value); salto.value = '' };
     const secs = c.s.map((s, i) => {
@@ -331,13 +350,14 @@ function inicia(DADOS, abreDb) {
   }
 
   // ---------- resumo e ideias ----------
+  const copiaMsg = (ms, i) => copia(ms[i], (ms.length > 1 ? 'Parte ' + (i + 1) + ' copiada' : 'Mensagem copiada') + '. Cole no WhatsApp.');
   function telaResumo(c) {
     const caixa = el('div', { className: 'leitura' });
     const pinta = () => {
-      const r = n.resumo(c.id), m = n.mensagem(c.id), y = scrollY;
-      caixa.replaceChildren(...[el('div', { className: 'copias' }, m && bot('bt', [ic('copia'), 'Copiar mensagem do que falta'], () => copia(m, 'Mensagem copiada. Cole no WhatsApp.')), r.length ? bot('bt b2', [ic('copia'), 'Copiar resumo'], () => copia(n.resumoTexto(c.id), 'Resumo copiado')) : null),
+      const r = n.resumo(c.id), ms = mensagens(c.id), y = scrollY;
+      caixa.replaceChildren(...[el('div', { className: 'copias' }, ms.length > 1 && el('p', { className: 'sub' }, 'O que falta não cabe em uma mensagem só. Envie as ' + ms.length + ' partes.'), ms.map((m, i) => bot('bt', [ic('copia'), ms.length > 1 ? 'Copiar parte ' + (i + 1) : 'Copiar mensagem do que falta'], () => copiaMsg(ms, i))), r.length ? bot('bt b2', [ic('copia'), 'Copiar resumo'], () => copia(n.resumoTexto(c.id), 'Resumo copiado')) : null),
         ...(r.length ? r.map(s => el('section', {}, el('h3', {}, s.secao), el('dl', {}, s.itens.map(i => el('div', {}, el('dt', {}, i.pergunta), el('dd', {}, i.texto, i.herdado && el('small', {}, 'Veio do Geral'))))))) : [el('p', { className: 'nada' }, 'Ainda não há respostas nesta conta. O que for respondido aparece aqui, pronto para ler e enviar.')]),
-        m && el('section', {}, el('h3', {}, 'Mensagem para enviar'), el('p', { className: 'conversa' }, m))].filter(Boolean)); scrollTo(0, y);
+        ms.length > 0 && el('section', {}, el('h3', {}, 'Mensagem para enviar'), ms.map(m => el('p', { className: 'conversa' }, m)))].filter(Boolean)); scrollTo(0, y);
     };
     aoMudar.respostas = pinta; pinta(); return caixa;
   }
@@ -397,10 +417,10 @@ function inicia(DADOS, abreDb) {
     guardada() { const s = this.s; return s && Array.isArray(s.ids) && !s.fim && s.ids[s.i] && s.ids.every(id => n.pergunta(id)) ? s : null },
     salva() { guarda.poe('bon-reuniao', this.s) }, apaga() { this.s = null; guarda.poe('bon-reuniao', null) },
   };
-  const totalFeitas = () => CONTAS.reduce((a, c) => a + n.progresso(c.id).feitas, 0), resolvida = id => n.respondida(id) || n.marcaDe(id)?.tipo === 'nao-se-aplica';
-  function comeca(ids) {
+  const totalFeitas = () => CONTAS.reduce((a, c) => a + n.progresso(c.id).feitas, 0), resolvida = id => n.respondida(id) || dispensada(id);
+  function comeca(ids, rapida = false) {
     ids = ids || n.fila({ conta: pref.conta || undefined, prioridades: pref.pri }); if (!ids.length) return avisa('Nada em branco aqui.');
-    sess.s = { conta: pref.conta, pri: pref.pri, ids, i: 0, ate: 0, antes: totalFeitas(), em: Date.now() }; sess.salva(); vai('reuniao');
+    sess.s = { conta: rapida ? GERAL.id : pref.conta, pri: pref.pri, rapida, ids, i: 0, ate: 0, antes: totalFeitas(), em: Date.now() }; sess.salva(); vai('reuniao');
   }
   function telaReuniao() {
     const p = $('palco'); if (visita()) return vai('inicio');
@@ -419,30 +439,34 @@ function inicia(DADOS, abreDb) {
     const nums = () => { med.poe({ feitas: sess.s.i + (sess.s.fim ? 1 : 0), total: sess.s.ids.length }) };
     function mostraAtual(sentido) {
       clearTimeout(relogio); const s = sess.s; if (s.fim) return fim(); const id = atual(), q = n.pergunta(id); s.ate = Math.max(s.ate || 0, s.i); sess.salva(); nums();
-      onde.textContent = q.conta + ', ' + q.secao; conta.textContent = s.i + 1 + ' de ' + s.ids.length; volta.disabled = !s.i; pe.classList.remove('hid');
+      onde.replaceChildren(el('span', { className: n.conta(q.contaId).img ? 'sr' : '' }, q.conta + ', '), q.secao); conta.textContent = s.i + 1 + ' de ' + s.ids.length; volta.disabled = !s.i; pe.classList.remove('hid');
       const h = el('h2', { tabIndex: -1, className: q.t.length > 60 ? 'longa' : '' }, q.t), nota = el('div'), resp = el('div', { className: 'p-resp' });
       const contexto = q.k === 'v' ? 'Encontramos isto nos perfis. Está certo?' : q.t.length < 28 && !q.t.endsWith('?') ? q.secao + ', ' + q.conta : '';
       const casas = q.vale && q.contaId === GERAL.id && !q.vale.includes(LG?.n) ? (q.vale.length === CONTAS.length - 1 ? 'A resposta vale para todas as contas.' : 'A resposta também preenche ' + junta(q.vale) + '.') : '';
-      const marcada = () => { const m = n.marcaDe(id); nota.replaceChildren(...(m ? [el('p', { className: 'marcada' }, m.tipo === 'cobrar' ? textoCobrar(m) : 'Marcada como não se aplica', bot('lk', 'Tirar marca', () => n.marca(id, null)))] : [])) };
+      const marcada = () => { const m = n.marcaDe(id); nota.replaceChildren(...(m ? [el('p', { className: 'marcada' }, m.tipo === 'cobrar' ? textoCobrar(m) : 'Marcada como não se aplica', bot('lk', 'Tirar marca', () => n.marca(id, null)))] : porResposta(id) ? [el('p', { className: 'marcada' }, motivo(id))] : [])) };
       c = controle(q, true, limpa => { if (limpa) { clearTimeout(relogio); relogio = setTimeout(() => { if (atual() === id && !document.querySelector('dialog[open]')) avanca() }, 420) } });
       const dica = q.k === 't' ? 'Enter passa para o próximo campo.' : q.k === 'q' ? 'Enter avança, Shift + Enter quebra a linha.' : q.u || q.k === 'v' ? '' : 'Pode marcar mais de uma.';
       resp.append(c.no); meio.replaceChildren(el('div', { className: 'p-q' + (sentido < 0 ? ' volta' : '') }, logo(n.conta(q.contaId), ''), h, [contexto, casas].map(t => t && el('p', { className: 'ajuda' }, t)), nota, resp, dica && el('p', { className: 'ajuda' + (q.k === 'c' ? '' : ' dica') }, dica))); meio.scrollTop = 0; c.pinta(); marcada();
       sess.vivo = x => { if (x && x !== id) { const k = s.ids.indexOf(x); if (k >= 0) { s.i = k; s.fim = false; return mostraAtual(-1) } } c.pinta(!!x); marcada() };
-      if (q.k === 'q' && mouse()) c.foca(); else h.focus({ preventScroll: true });
+      if ((q.k === 'q' || q.k === 't') && mouse()) c.foca(); else h.focus({ preventScroll: true });
     }
     function avanca() {
-      clearTimeout(relogio); const s = sess.s; let i = s.i + 1; while (i < s.ids.length && i > s.ate && resolvida(s.ids[i])) i++; // o Geral já respondeu
+      clearTimeout(relogio); const s = sess.s; let i = s.i + 1; while (i < s.ids.length && (porResposta(s.ids[i]) || (i > s.ate && resolvida(s.ids[i])))) i++; // o Geral já respondeu
       if (i >= s.ids.length) { s.fim = true; sess.salva(); return fim() } s.i = i; mostraAtual(1);
     }
-    function recua() { const s = sess.s; if (s.fim) { s.fim = false; return mostraAtual(-1) } if (s.i) { s.i--; mostraAtual(-1) } }
+    function recua() { const s = sess.s; if (s.fim) { s.fim = false; return mostraAtual(-1) } let i = s.i - 1; while (i > 0 && porResposta(s.ids[i])) i--; if (i >= 0) { s.i = i; mostraAtual(-1) } }
     function fim() {
-      nums(); pe.classList.add('hid'); const s = sess.s, ids = s.ids, feitas = ids.filter(id => n.respondida(id) && !n.herdado(id)), cob = n.pendencias().filter(x => ids.includes(x.id)), nao = ids.filter(id => n.marcaDe(id)?.tipo === 'nao-se-aplica'), pulou = ids.filter(id => !resolvida(id) && n.marcaDe(id)?.tipo !== 'cobrar'), outras = Math.max(0, totalFeitas() - (s.antes || 0) - feitas.length - nao.filter(id => !n.respondida(id)).length);
+      nums(); pe.classList.add('hid'); const s = sess.s, ids = s.ids, feitas = ids.filter(id => n.respondida(id) && !n.herdado(id)), cob = n.pendencias().filter(x => ids.includes(x.id)), nao = ids.filter(dispensada), pulou = ids.filter(id => !resolvida(id) && n.marcaDe(id)?.tipo !== 'cobrar'), daqui = CONTAS.flatMap(k => k.s.flatMap(x => x.i)).filter(q => q.dp && ids.includes(q.dp.de) && !n.herdado(q.dp.de) && !ids.includes(q.id) && porResposta(q.id)).length, outras = Math.max(0, totalFeitas() - (s.antes || 0) - feitas.length - nao.filter(id => !n.respondida(id)).length - daqui), meias = pulou.some(id => faltaLinhas(id).length);
       onde.textContent = 'Fim da reunião'; conta.textContent = ''; const h = el('h2', { tabIndex: -1 }, !pulou.length && !cob.length ? 'Tudo respondido' : feitas.length ? pl(feitas.length, 'resposta anotada', 'respostas anotadas') : 'Nenhuma resposta anotada');
-      const frase = [outras > 0 && 'O que veio do Geral preencheu mais ' + pl(outras, 'pergunta', 'perguntas') + ' nas outras contas.', nao.length && pl(nao.length, 'não se aplica.', 'não se aplicam.'), pulou.length && (pulou.length === 1 ? 'Ficou 1 em branco.' : 'Ficaram ' + pulou.length + ' em branco.')].filter(Boolean).join(' ');
-      const msgs = CONTAS.filter(k => ids.some(id => n.pergunta(id).contaId === k.id) && n.mensagem(k.id)), encerra = f => () => { sess.apaga(); f() };
-      meio.replaceChildren(el('div', { className: 'fim' }, h, frase && el('p', {}, frase), el('div', { className: 'copias' }, pulou.length ? bot('bt', 'Voltar às que ficaram', () => comeca(pulou)) : null, bot('bt' + (pulou.length ? ' b2' : ''), 'Concluir', encerra(() => vai(s.conta || 'inicio', s.conta ? { a: 'resumo' } : {})))),
+      const frase = [outras > 0 && 'O que veio do Geral resolveu mais ' + pl(outras, 'pergunta', 'perguntas') + ' nas outras contas.', nao.length && pl(nao.length, 'não se aplica.', 'não se aplicam.'), pulou.length && (pulou.length === 1 ? 'Ficou 1 ' + (meias ? 'incompleta.' : 'em branco.') : 'Ficaram ' + pulou.length + (meias ? ' em branco ou incompletas.' : ' em branco.'))].filter(Boolean).join(' ');
+      const msgs = CONTAS.filter(k => ids.some(id => n.pergunta(id).contaId === k.id)).map(k => [k, mensagens(k.id)]).filter(x => x[1].length), acessos = el('section'), encerra = f => () => { sess.apaga(); f() }, depois = s.rapida ? n.fila({ conta: GERAL.id, prioridades: true }).filter(id => !n.pergunta(id).rp) : [];
+      // Acesso que falta: sem senha no cofre e sem o primeiro acesso feito
+      const pintaAcessos = () => { const f = LG ? LG.s.flatMap(x => x.i).filter(q => !n.cofre.tem(q.id) && !n.login(q.id)?.feito.includes(PASSOS[1])).length : 0; acessos.classList.toggle('hid', !f); if (acessos.dataset.f !== String(f)) { acessos.dataset.f = f; acessos.replaceChildren(el('h3', {}, f === 1 ? 'Falta 1 acesso' : 'Faltam ' + f + ' acessos'), el('p', { className: 'sub' }, 'Contas sem senha no cofre e sem o primeiro acesso feito.'), bot('bt b2', [ic('logins'), 'Abrir logins'], () => vai(LG.id))) } };
+      pintaAcessos(); aoMudar.cofre = aoMudar.logins = pintaAcessos;
+      meio.replaceChildren(el('div', { className: 'fim' }, h, frase && el('p', {}, frase), el('div', { className: 'copias' }, pulou.length ? bot('bt', 'Voltar às que ficaram', () => comeca(pulou, s.rapida)) : null, bot('bt' + (pulou.length ? ' b2' : ''), 'Concluir', encerra(() => vai(s.conta || 'inicio', s.conta ? { a: 'resumo' } : {})))),
+        depois.length ? el('section', {}, el('h3', {}, depois.length === 1 ? 'Ficou 1 pergunta para depois' : 'Ficaram ' + depois.length + ' perguntas para depois'), el('p', { className: 'sub' }, 'Se ainda houver tempo com o dono, siga com elas agora.'), bot('bt b2', 'Seguir com as outras', () => { pref.conta = GERAL.id; pref.livre = false; comeca(depois) })) : null, acessos,
         cob.length ? el('section', {}, el('h3', {}, 'Para cobrar'), el('ul', {}, cob.map(x => el('li', {}, bot('cob', [el('span', {}, x.pergunta, el('small', {}, [x.quem, x.ate && dataBoa(x.ate), x.conta].filter(Boolean).join(' · '))), ic('vai')], () => { s.i = ids.indexOf(x.id); s.fim = false; mostraAtual(-1) }))))) : null,
-        msgs.length ? el('section', {}, el('h3', {}, 'Enviar o que falta no WhatsApp'), el('ul', {}, msgs.map(k => el('li', {}, bot('cob', [el('span', {}, k.n, el('small', {}, 'Copiar mensagem')), ic('copia')], () => copia(n.mensagem(k.id), 'Mensagem copiada. Cole no WhatsApp.')))))) : null)); meio.scrollTop = 0; h.focus({ preventScroll: true });
+        msgs.length ? el('section', {}, el('h3', {}, 'Enviar o que falta no WhatsApp'), el('ul', {}, msgs.map(([k, ms]) => el('li', {}, ms.length > 1 ? el('div', { className: 'partes' }, el('span', {}, k.n), ms.map((_, i) => bot('bt b2', [ic('copia'), 'Copiar parte ' + (i + 1)], () => copiaMsg(mensagens(k.id), i), { 'aria-label': 'Copiar parte ' + (i + 1) + ', ' + k.n }))) : bot('cob', [el('span', {}, k.n, el('small', {}, 'Copiar mensagem')), ic('copia')], () => copiaMsg(mensagens(k.id), 0)))))) : null)); meio.scrollTop = 0; h.focus({ preventScroll: true });
       sess.vivo = x => { if (x && ids.includes(x)) { s.i = ids.indexOf(x); s.fim = false; mostraAtual(-1) } };
     }
     aoMudar = { respostas: () => sess.vivo?.(), sair, tecla(e, digitando) {

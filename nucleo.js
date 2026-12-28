@@ -22,7 +22,7 @@ function criaNucleo(DADOS, op = {}) {
   const Q = Object.create(null), filhos = Object.create(null);
   DADOS.forEach(c => c.s.forEach((s, i) => s.i.forEach(q => {
     Q[q.id] = { ...q, contaId: c.id, conta: c.n, secao: s.t, indice: i };
-    if (q.h) (filhos[q.h.de] = filhos[q.h.de] || []).push(q.id);
+    for (const l of [q.h, q.dp]) if (l) (filhos[l.de] = filhos[l.de] || []).push(q.id); // quem herda e quem depende da resposta
   })));
   const LG = DADOS.find(c => c.logins);
   const extra = id => { if (LG && !Q[id] && /^logins--x-/.test(id)) Q[id] = { k: 'l', id, t: 'Login', contaId: LG.id, conta: LG.n, secao: LG.s[0].t, indice: 0, base: {}, x: 1 } };
@@ -40,7 +40,8 @@ function criaNucleo(DADOS, op = {}) {
   const avisa = e => [...ouvintes].forEach(f => { try { f(e) } catch (x) { g.reportError?.(x) } });
   const comFilhos = ids => {
     const r = new Set(ids);
-    ids.forEach(id => { filhos[id]?.forEach(x => r.add(x)); if (LG && Object.values(LG.herda || {}).includes(id)) logins().forEach(x => r.add(x)) });
+    // O conjunto cresce durante a volta: alcança também a dependente da casa quando a mudança foi no Geral
+    r.forEach(id => { filhos[id]?.forEach(x => r.add(x)); if (LG && Object.values(LG.herda || {}).includes(id)) logins().forEach(x => r.add(x)) });
     return [...r];
   };
   const avisaRespostas = ids => { if (ids.length) avisa({ tipo: 'respostas', ids: comFilhos(ids) }) };
@@ -102,7 +103,18 @@ function criaNucleo(DADOS, op = {}) {
   const herdado = id => vazio(cru(id)) && !vazio(vale(id));
   const marcaDe = id => copia(cruMarca(id));
   const naoSeAplica = id => cruMarca(id)?.tipo === 'nao-se-aplica';
-  const respondida = id => (Q[id]?.k === 'l' ? cofre.tem(id) : !vazio(vale(id)));
+  // Linhas com nome ainda vazias, só quando a tabela já começou a ser preenchida aqui (a do Geral é cobrada no Geral)
+  function faltaLinhas(id) {
+    const q = Q[id], v = cru(id); if (q?.k !== 't' || !Array.isArray(v) || vazio(v)) return [];
+    return (q.r || []).filter((nome, i) => nome && vazio(v.find(l => l?._ === nome) || (v[i]?._ ? null : v[i])));
+  }
+  const respondida = id => (Q[id]?.k === 'l' ? cofre.tem(id) : !vazio(vale(id)) && !faltaLinhas(id).length);
+  // Dispensada pela marca ou por outra resposta (dp). Nada é gravado: se a outra resposta mudar, a pergunta volta
+  function dispensada(id) {
+    if (naoSeAplica(id)) return true;
+    const dp = Q[id]?.dp; if (!dp || !vazio(cru(id))) return false;
+    const v = vale(dp.de); return Array.isArray(v?.op) ? v.op.includes(dp.se) : v === dp.se;
+  }
   function login(id) {
     const q = Q[id]; if (!q || q.k !== 'l') return null;
     const v = { casa: '', plataforma: '', usuario: '', email: '', telefone: '', administra: '', codigo: '', ...q.base, ...copia(cru(id)) };
@@ -338,7 +350,7 @@ function criaNucleo(DADOS, op = {}) {
 
   // ---------- progresso, fila, busca ----------
   const perguntas = c => (c.logins ? logins().map(id => Q[id]) : c.s.flatMap(s => s.i));
-  const feita = id => respondida(id) || naoSeAplica(id);
+  const feita = id => respondida(id) || dispensada(id);
   function progresso(contaId, { prioridades, secao } = {}) {
     const c = conta(contaId); if (!c) return { feitas: 0, total: 0 };
     const l = perguntas(c).filter(q => (!prioridades || q.p) && (secao == null || Q[q.id].indice === secao));
@@ -360,21 +372,32 @@ function criaNucleo(DADOS, op = {}) {
   const hoje = () => { const d = new Date(agora()), z = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) };
   function pendencias(contaId) {
     const h = hoje();
-    return DADOS.filter(c => !contaId || c.id === contaId).flatMap(perguntas).filter(q => cruMarca(q.id)?.tipo === 'cobrar' && !respondida(q.id)).map(({ id }) => {
+    return DADOS.filter(c => !contaId || c.id === contaId).flatMap(perguntas).filter(q => cruMarca(q.id)?.tipo === 'cobrar' && !feita(q.id)).map(({ id }) => {
       const q = Q[id], m = cruMarca(id);
       return { id, contaId: q.contaId, conta: q.conta, pergunta: titulo(q), quem: m.quem || '', ate: m.ate || '', atrasada: !!m.ate && m.ate < h };
     }).sort((a, b) => (a.ate || '9999').localeCompare(b.ate || '9999'));
   }
-  function mensagem(contaId) {
-    const c = conta(contaId); if (!c || c.logins) return '';
-    const cobra = pendencias(contaId), ja = new Set(cobra.map(p => p.id));
-    const l = [...cobra, ...fila({ conta: contaId, prioridades: true }).filter(id => !ja.has(id)).map(id => ({ id }))]; if (!l.length) return '';
-    const itens = l.slice(0, 15).map(({ id, quem, ate }, i) => {
-      const q = Q[id], t = q.t.trim().replace(/:$/, ''), extras = [quem, ate && 'até ' + ate.slice(8) + '/' + ate.slice(5, 7)].filter(Boolean).join(', ');
-      return `${i + 1}. ${t.length < 28 ? q.secao + ': ' : ''}${t}${q.k === 'v' ? `. Encontramos "${q.e}", está certo?` : ''}${extras ? ` (${extras})` : ''}`;
-    });
-    const n = l.length - itens.length;
-    return `Oi! Tudo bem? Para seguirmos com o trabalho ${contaId === DADOS[0].id ? 'do grupo' : 'da conta ' + c.n}, falta${l.length > 1 ? 'm estas informações' : ' esta informação'}:\n\n${itens.join('\n')}\n\n${n ? `Depois desta lista, ${n === 1 ? 'fica mais 1 pergunta' : `ficam mais ${n} perguntas`}, que enviamos em seguida.\n\n` : ''}Pode responder por aqui mesmo, na ordem que for mais fácil. Obrigada!`;
+  const POR_PARTE = 15;
+  // Itens da mensagem, já em texto. As conferências sem cobrança viram um item só
+  function itensMensagem(contaId) {
+    const c = conta(contaId); if (!c || c.logins) return { itens: [], total: 0 };
+    const cobra = pendencias(contaId), ja = new Set(cobra.map(p => p.id)), resto = fila({ conta: contaId, prioridades: true }).filter(id => !ja.has(id));
+    const nome = q => q.t.trim().replace(/:$/, ''), confere = resto.filter(id => Q[id].k === 'v');
+    const linha = ({ id, quem, ate }) => {
+      if (id === confere[0]) return 'Confira se está certo: ' + confere.map(x => nome(Q[x]) + ': ' + Q[x].e).join('; ');
+      const q = Q[id], t = nome(q), falta = faltaLinhas(id), extras = [quem, ate && 'até ' + ate.slice(8) + '/' + ate.slice(5, 7)].filter(Boolean).join(', ');
+      // "Casa A, 5/1" já tem vírgula: nesse caso separa por ponto e vírgula
+      const faltam = falta.length ? (/[?!.]$/.test(t) ? ' ' : '. ') + 'Falta: ' + falta.join(falta.some(x => x.includes(',')) ? '; ' : ', ') : '';
+      return `${t.length < 28 && !t.endsWith('?') ? q.secao + ': ' : ''}${t}${q.k === 'v' ? `. Encontramos "${q.e}", está certo?` : ''}${faltam}${extras ? ` (${extras})` : ''}`;
+    };
+    return { itens: [...cobra, ...resto.filter(id => Q[id].k !== 'v' || id === confere[0]).map(id => ({ id }))].map(linha), total: cobra.length + resto.length };
+  }
+  const partesMensagem = contaId => Math.ceil(itensMensagem(contaId).itens.length / POR_PARTE);
+  function mensagem(contaId, parte = 1) {
+    const { itens, total } = itensMensagem(contaId), partes = Math.ceil(itens.length / POR_PARTE), de = (parte - 1) * POR_PARTE;
+    if (!Number.isInteger(parte) || parte < 1 || parte > partes) return '';
+    const lista = itens.slice(de, de + POR_PARTE).map((t, i) => `${de + i + 1}. ${t}`).join('\n');
+    return `Oi! Tudo bem? Para seguirmos com o trabalho ${contaId === DADOS[0].id ? 'do grupo' : 'da conta ' + conta(contaId).n}, falta${total > 1 ? 'm estas informações' : ' esta informação'}:\n\n${partes > 1 ? `Parte ${parte} de ${partes}\n\n` : ''}${lista}\n\nPode responder por aqui mesmo, na ordem que for mais fácil. Obrigada!`;
   }
   function resumo(contaId) {
     const c = conta(contaId); if (!c) return [];
@@ -510,6 +533,6 @@ function criaNucleo(DADOS, op = {}) {
   // Uma gravação por vez também para cada senha
   const naFila = (id, f) => { const p = (filaSenha[id] || Promise.resolve()).then(f); filaSenha[id] = p.catch(() => {}); return p };
 
-  return { inicia, ouve, estado, contas, conta, pergunta, valor, proprio, herdado, texto, respondida, responde, limpa, marca, marcaDe, desfaz, podeDesfazer, progresso, progressoTotal, fila, busca, pendencias, mensagem, resumo, resumoTexto, ideias, criaIdeia, apagaIdeia, logins, login, criaLogin, alteraLogin, removeLogin, cofre };
+  return { inicia, ouve, estado, contas, conta, pergunta, valor, proprio, herdado, texto, respondida, faltaLinhas, dispensada, responde, limpa, marca, marcaDe, desfaz, podeDesfazer, progresso, progressoTotal, fila, busca, pendencias, mensagem, partesMensagem, resumo, resumoTexto, ideias, criaIdeia, apagaIdeia, logins, login, criaLogin, alteraLogin, removeLogin, cofre };
 }
 if (typeof module !== 'undefined') module.exports = { criaNucleo };
